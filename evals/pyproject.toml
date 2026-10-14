@@ -1,0 +1,14 @@
+[project]
+name = "sherlog-evals"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["sherlog", "sherlog-env", "pandas"]
+
+
+
+[tool.uv.sources]
+sherlog = { workspace = true }
+sherlog-env = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ['src/sherlog_evals']

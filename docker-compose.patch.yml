@@ -1,0 +1,22 @@
+services:
+  frontendproxy:
+    environment:
+      - FLAGD_UI_HOST=flagd-ui
+      - FLAGD_UI_PORT=8014
+      - OTEL_SERVICE_NAME=frontend-proxy
+  frontend:
+    environment:
+      - AD_SERVICE_ADDR=adservice:9555
+      - CART_SERVICE_ADDR=cartservice:7070
+      - CHECKOUT_SERVICE_ADDR=checkoutservice:5050
+      - CURRENCY_SERVICE_ADDR=currencyservice:7000
+      - PAYMENT_SERVICE_ADDR=paymentservice:50051
+      - QUOTE_SERVICE_ADDR=quoteservice:8090
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+      - GF_AUTH_DISABLE_LOGIN_FORM=true

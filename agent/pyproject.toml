@@ -1,0 +1,8 @@
+
+[project]
+name = "agent"
+version = "0.1.0"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ['src/agent']

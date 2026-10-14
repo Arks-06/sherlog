@@ -1,0 +1,11 @@
+groups:
+  - name: storefront_alerts
+    rules:
+      - alert: HighHttp500ErrorRate
+        expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code="500"}[5m])) > 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: "High HTTP 500 error rate detected on frontend"
+          description: "Frontend is serving HTTP 500 responses due to downstream service failure."
