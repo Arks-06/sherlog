@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_044_dev",
+  "split": "dev",
+  "difficulty": "medium",
+  "fault_type": "Dependency outage",
+  "root_cause": {
+    "service": "paymentservice",
+    "trigger": "Payment processor charge failure (paymentServiceFailure active)"
+  },
+  "symptoms": [
+    "Error spans on paymentservice Charge operation in Jaeger",
+    "Upstream checkout failures when submitting orders"
+  ],
+  "correct_remediation": {
+    "action": "rollback",
+    "target": "paymentservice",
+    "details": "Rollback paymentservice configuration / disable paymentServiceFailure flag"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

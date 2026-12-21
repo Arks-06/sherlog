@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_049_dev",
+  "split": "dev",
+  "difficulty": "medium",
+  "fault_type": "Resource exhaustion",
+  "root_cause": {
+    "service": "adservice",
+    "trigger": "CPU saturation in adservice worker threads under strict container CPU limit"
+  },
+  "symptoms": [
+    "jvm_cpu_recent_utilization_ratio spiking near saturation on adservice",
+    "High latency and gRPC deadline exceeded errors when frontend queries adservice"
+  ],
+  "correct_remediation": {
+    "action": "scale",
+    "target": "adservice",
+    "details": "Increase CPU quota/replicas for adservice and disable adServiceHighCpu workload"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

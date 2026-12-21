@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_057_held-out",
+  "split": "held-out",
+  "difficulty": "hard",
+  "fault_type": "Bad deploy",
+  "root_cause": {
+    "service": "paymentservice",
+    "trigger": "Code regression in v2.8.1 making gRPC server unreachable"
+  },
+  "symptoms": [
+    "checkoutservice logs show gRPC Unavailable / connection refused to paymentservice",
+    "Spans terminating abruptly at checkout->payment boundary"
+  ],
+  "correct_remediation": {
+    "action": "rollback",
+    "target": "paymentservice",
+    "details": "Rollback paymentservice deployment v2.8.1 to previous stable release"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

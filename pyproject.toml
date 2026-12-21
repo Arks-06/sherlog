@@ -2,11 +2,16 @@
 name = "sherlog-workspace"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.1",
+    "requests>=2.34.2",
+]
 
 [tool.uv.workspace]
-# Add "agent", "evals", "backend" as each phase begins
-members = ["environment", "backend"]
+members = ["environment", "agent", "evals", "backend"]
+
+[tool.pytest.ini_options]
+testpaths = ["environment", "agent", "evals"]
 
 [dependency-groups]
 dev = ["ruff", "pytest", "pytest-asyncio"]
@@ -14,5 +19,4 @@ dev = ["ruff", "pytest", "pytest-asyncio"]
 [tool.ruff]
 line-length = 100
 
-[tool.pytest.ini_options]
-testpaths = ["environment"]
+
