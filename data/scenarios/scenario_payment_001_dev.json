@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_payment_001_dev",
+  "split": "dev",
+  "difficulty": "medium",
+  "fault_type": "Dependency outage",
+  "root_cause": {
+    "service": "paymentservice",
+    "trigger": "paymentServiceFailure feature flag enabled"
+  },
+  "symptoms": [
+    "High error rate on checkoutservice",
+    "frontend traces show HTTP 500 on /cart/checkout",
+    "paymentservice returning gRPC CANCELLED or Internal errors"
+  ],
+  "correct_remediation": {
+    "action": "rollback",
+    "target": "paymentservice flagd config",
+    "details": "Set paymentServiceFailure defaultVariant to 'off'"
+  },
+  "hard_negative_flag": false
+}

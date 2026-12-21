@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_037_dev",
+  "split": "dev",
+  "difficulty": "hard",
+  "fault_type": "Noisy red herring",
+  "root_cause": {
+    "service": "adservice",
+    "trigger": "adServiceFailure feature flag enabled (100% failure rate)"
+  },
+  "symptoms": [
+    "100% error rate on adservice GetAds spans in Jaeger and Prometheus",
+    "Distracting CRITICAL hotfix deploy and warning logs present on healthy frontend"
+  ],
+  "correct_remediation": {
+    "action": "rollback",
+    "target": "adservice",
+    "details": "Rollback adservice flagd config (set adServiceFailure to off); ignore unrelated hotfix warning"
+  },
+  "hard_negative_flag": true,
+  "insufficient_evidence_flag": false
+}

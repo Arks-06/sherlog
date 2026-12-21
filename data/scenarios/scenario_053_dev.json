@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_053_dev",
+  "split": "dev",
+  "difficulty": "hard",
+  "fault_type": "Cascading failure",
+  "root_cause": {
+    "service": "frontend",
+    "trigger": "Unthrottled frontend traffic flood and retry storm overwhelming cartservice"
+  },
+  "symptoms": [
+    "Surge in http_server_active_requests and total request rate on frontend",
+    "Downstream cartservice throwing .NET exceptions and returning HTTP 500s on /cart"
+  ],
+  "correct_remediation": {
+    "action": "config change",
+    "target": "frontend",
+    "details": "Enable rate limiting / circuit breaking on frontend and heal cartservice state"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

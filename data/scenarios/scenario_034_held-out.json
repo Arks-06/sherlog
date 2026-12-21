@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_034_held-out",
+  "split": "held-out",
+  "difficulty": "hard",
+  "fault_type": "Slow dependency",
+  "root_cause": {
+    "service": "adservice",
+    "trigger": "Frequent stop-the-world JVM garbage collection pauses (adServiceManualGc)"
+  },
+  "symptoms": [
+    "Spike in jvm_gc_duration_seconds_count on adservice",
+    "Elevated p95 span latency on adservice and upstream frontend calls"
+  ],
+  "correct_remediation": {
+    "action": "config change",
+    "target": "adservice",
+    "details": "Disable forced manual GC (adServiceManualGc) and restore standard G1GC parameters"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

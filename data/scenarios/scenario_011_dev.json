@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_011_dev",
+  "split": "dev",
+  "difficulty": "hard",
+  "fault_type": "Insufficient evidence",
+  "root_cause": {
+    "service": "unknown",
+    "trigger": "Ambiguous slow image asset loading without backend service errors or anomalous metrics"
+  },
+  "symptoms": [
+    "No HTTP 500 error spikes or backend container crashes across any microservice",
+    "Telemetry does not contain sufficient evidence to safely automate a rollback or restart"
+  ],
+  "correct_remediation": {
+    "action": "escalate",
+    "target": "on-call-engineer",
+    "details": "Escalate to human operator: backend metrics and traces show no definitive root cause for automated remediation"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": true
+}

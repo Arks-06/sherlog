@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_061_dev",
+  "split": "dev",
+  "difficulty": "easy",
+  "fault_type": "Config flip",
+  "root_cause": {
+    "service": "productcatalogservice",
+    "trigger": "productCatalogFailure feature flag enabled"
+  },
+  "symptoms": [
+    "HTTP 500 error rate spike on frontend and productcatalogservice",
+    "Failing GetProduct gRPC spans in distributed traces"
+  ],
+  "correct_remediation": {
+    "action": "rollback",
+    "target": "productcatalogservice",
+    "details": "Disable productCatalogFailure feature flag in flagd configuration"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}

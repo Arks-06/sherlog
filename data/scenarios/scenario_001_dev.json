@@ -1,0 +1,21 @@
+{
+  "scenario_id": "scenario_001_dev",
+  "split": "dev",
+  "difficulty": "hard",
+  "fault_type": "Resource leak",
+  "root_cause": {
+    "service": "recommendationservice",
+    "trigger": "Unbounded cache memory growth (recommendationServiceCacheFailure)"
+  },
+  "symptoms": [
+    "process_runtime_cpython_memory_bytes climbing rapidly on recommendationservice",
+    "Elevated GC activity and degraded recommendation response times"
+  ],
+  "correct_remediation": {
+    "action": "restart",
+    "target": "recommendationservice",
+    "details": "Restart recommendationservice container to reclaim memory and disable faulty cache flag"
+  },
+  "hard_negative_flag": false,
+  "insufficient_evidence_flag": false
+}
