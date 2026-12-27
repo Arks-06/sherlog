@@ -76,17 +76,18 @@ You are helping build the **Sherlog** project described across `docs/00_agent_in
 
 ## 5. Current Status (Updated to Actual Repo State)
 
-* **Current phase:** **Phase 2 — Agent Loop** (starting fresh from scratch inside `agent/src/sherlog/`).
+* **Current phase:** **Phase 3 Complete — Ready for Phase 4 (Memory & Agentic Retrieval)**.
 * **Completed so far:**
   * **Phase 1 complete:** Patched OpenTelemetry Demo under `infra/vendor/opentelemetry-demo/`, 9 fault archetypes in `environment/src/sherlog_env/faults/catalog.py`, synthetic deploy history, 13 runbooks in `data/runbooks/`, 67 scenarios (`56 dev`, `11 held-out`) in `data/scenarios/`, 67 frozen snapshots in `data/snapshots/`, 4 manual incident walkthroughs in `docs/manual_incident_investigations.md`, and `SnapshotTelemetryBackend` replayer (`environment/tests/test_replayer.py` passing 5/5).
-  * **Workspace & plumbing ready:** `uv` workspace configured (`environment`, `agent`, `evals`, `backend`), `TelemetryBackend` protocol in `agent/src/sherlog/tools/backend.py`, OpenAI/Groq LLM adapter in `agent/src/sherlog/llm/`, and eval harness scaffolding in `evals/`.
+  * **Phase 2 complete:** From-scratch ReAct loop (`agent/src/sherlog/loop.py`), crude baseline tools (`crude.py`), `IncidentReport` & trajectory schemas (`models.py`), `TelemetryBackend` protocol (`tools/backend.py`), OpenAI/Groq LLM adapter (`llm/`), `evals/` runner/grader/report, and 9-scenario baseline logged in `RESULTS.md` (`0.0%` Full Diag, `50.8%` zero-signal rate).
+  * **Phase 3 complete:** Engineered ACI tools (`engineered.py`: `get_traces`, `service` enum, semantic summaries, actionable hints), prompt framing (`context/prompts.py`), context clearing/compaction (`context/compaction.py`), live `--verbose` tracing, and 3a/3b/3c ablations logged in `RESULTS.md` (`36/36` workspace tests passing).
 * **Decisions locked:**
   * Project/import name: `sherlog` / `sherlog_env` / `sherlog_evals`.
   * Replay approach: Frozen JSON snapshots via `SnapshotTelemetryBackend`.
   * Task runner: Direct `uv run` / Python CLI commands (`justfile` intentionally omitted).
   * Execution strategy: Pure-agentic components first (Phases 2 loop $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5) on frozen snapshots; surrounding infra/dashboards/FastAPI/Phase 6 deferred until after Phase 5.
 * **Open questions:** `[TODO: lock LLM model choices for cheap triage/sub-agents vs. strong planner/synthesizer]`
-* **Last experiment logged in `RESULTS.md`:** None yet (starting fresh).
+* **Last experiment logged in `RESULTS.md`:** Phase 3c Context Compaction (`0.0%` Full Diag, `9/9 max_steps` due to compaction amnesia without Working Memory).
 * **Current blockers:** None.
 
 ---

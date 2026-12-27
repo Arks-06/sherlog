@@ -257,6 +257,39 @@ def test_duplicate_tool_call_is_blocked() -> None:
     assert "Duplicate call" in res.steps[0].tool_results[1].output
 
 
+def test_duplicate_tool_call_normalizes_defaults_and_none() -> None:
+    backend = FakeTelemetryBackend()
+    turns = iter(
+        [
+            _resp(
+                tool_calls=[
+                    ToolCall(id="1", name="query_logs", arguments={"service": "frontend"}),
+                    ToolCall(
+                        id="2",
+                        name="query_logs",
+                        arguments={
+                            "service": "frontend",
+                            "query": None,
+                            "window_minutes": 30,
+                            "limit": 100,
+                        },
+                    ),
+                ]
+            ),
+            _resp(
+                tool_calls=[ToolCall(id="3", name="submit_report", arguments=_valid_report_args())]
+            ),
+        ]
+    )
+
+    res = run_react_loop(backend, _model_config(), chat_fn=lambda m, t, c: next(turns))
+
+    assert res.termination_reason == "submitted"
+    assert backend.log_calls == 1
+    assert res.steps[0].tool_results[1].is_error is True
+    assert "Duplicate call" in res.steps[0].tool_results[1].output
+
+
 def test_plain_text_stall_nudges_and_aborts() -> None:
     backend = FakeTelemetryBackend()
     turns = iter(
@@ -345,3 +378,32 @@ def test_llm_error_terminates_cleanly() -> None:
     assert res.termination_reason == "llm_error"
     assert res.error_message == "All providers failed"
     assert res.total_steps == 0
+
+
+def test_verbose_streams_steps_to_stdout(capsys: Any) -> None:
+    backend = FakeTelemetryBackend()
+    turns = iter(
+        [
+            _resp(
+                text="Checking logs.",
+                tool_calls=[ToolCall(id="1", name="query_logs", arguments={"service": "frontend"})],
+            ),
+            _resp(
+                text="Done.",
+                tool_calls=[ToolCall(id="2", name="submit_report", arguments=_valid_report_args())],
+            ),
+        ]
+    )
+
+    res = run_react_loop(
+        backend,
+        _model_config(),
+        verbose=True,
+        chat_fn=lambda m, t, c: next(turns),
+    )
+    out = capsys.readouterr().out
+    assert res.termination_reason == "submitted"
+    assert "--- Step 1" in out
+    assert "THOUGHT: Checking logs." in out
+    assert "CALL: query_logs" in out
+    assert "OUT (" in out
