@@ -69,21 +69,28 @@ def load_completed_grades(output_path: Path) -> dict[str, ScenarioGrade]:
     return completed
 
 
-def build_default_model_config(primary_model: str, fallback_model: str | None) -> ModelConfig:
+def build_default_model_config(
+    primary_model: str,
+    fallback_model: str | None,
+    *,
+    base_url: str = "https://api.groq.com/openai/v1",
+    api_key_env: str = "GROQ_API_KEY",
+    provider_name: str = "groq",
+) -> ModelConfig:
     providers = [
         ProviderEndpoint(
-            name="groq-primary",
-            base_url="https://api.groq.com/openai/v1",
-            api_key_env="GROQ_API_KEY",
+            name=f"{provider_name}-primary",
+            base_url=base_url,
+            api_key_env=api_key_env,
             model=primary_model,
         )
     ]
     if fallback_model:
         providers.append(
             ProviderEndpoint(
-                name="groq-fallback",
-                base_url="https://api.groq.com/openai/v1",
-                api_key_env="GROQ_API_KEY",
+                name=f"{provider_name}-fallback",
+                base_url=base_url,
+                api_key_env=api_key_env,
                 model=fallback_model,
             )
         )
@@ -143,10 +150,48 @@ def main() -> None:
     )
     parser.add_argument("--scenario", type=str, default=None, help="Run one specific scenario_id.")
     parser.add_argument("--delay", type=float, default=3.0, help="Seconds to pause between runs.")
+    parser.add_argument(
+        "--tools",
+        type=str,
+        choices=["crude", "engineered"],
+        default="crude",
+        help="Toolset mode: crude (Phase 2 baseline) or engineered (Phase 3 ACI).",
+    )
+    parser.add_argument(
+        "--prompt",
+        type=str,
+        choices=["minimal", "framed"],
+        default="minimal",
+        help="Prompt framing mode: minimal (Phase 2/3a) or framed (Phase 3b).",
+    )
+    parser.add_argument(
+        "--context",
+        type=str,
+        choices=["none", "clear", "compact"],
+        default="none",
+        help="Context management mode: none (3a/3b), clear, or compact (3c).",
+    )
     parser.add_argument("--max-steps", type=int, default=12)
-    parser.add_argument("--max-tokens", type=int, default=40_000)
+    parser.add_argument("--max-tokens", type=int, default=60_000)
     parser.add_argument("--primary-model", type=str, default="openai/gpt-oss-120b")
     parser.add_argument("--fallback-model", type=str, default="openai/gpt-oss-20b")
+    parser.add_argument(
+        "--base-url",
+        type=str,
+        default="https://api.groq.com/openai/v1",
+        help="OpenAI-compatible API base URL.",
+    )
+    parser.add_argument(
+        "--api-key-env",
+        type=str,
+        default="GROQ_API_KEY",
+        help="Environment variable name holding the API key.",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Stream every agent thought, tool call, and observation live during execution.",
+    )
     args = parser.parse_args()
 
     pairs = discover_dev_pairs()
@@ -169,7 +214,12 @@ def main() -> None:
         flush=True,
     )
 
-    model_cfg = build_default_model_config(args.primary_model, args.fallback_model)
+    model_cfg = build_default_model_config(
+        args.primary_model,
+        args.fallback_model,
+        base_url=args.base_url,
+        api_key_env=args.api_key_env,
+    )
 
     for idx, (scenario, snap_path) in enumerate(pending, start=1):
         print(
@@ -181,8 +231,12 @@ def main() -> None:
         run_result = run_react_loop(
             backend,
             model_cfg,
+            tool_mode=args.tools,
+            prompt_mode=args.prompt,
+            context_mode=args.context,
             max_steps=args.max_steps,
             max_tokens=args.max_tokens,
+            verbose=args.verbose,
         )
         grade = grade_run(scenario, run_result)
 
