@@ -76,18 +76,19 @@ You are helping build the **Sherlog** project described across `docs/00_agent_in
 
 ## 5. Current Status (Updated to Actual Repo State)
 
-* **Current phase:** **Phase 3 Complete — Ready for Phase 4 (Memory & Agentic Retrieval)**.
+* **Current phase:** **Phase 4 Complete — Ready for Phase 5 (Orchestration, Sub-Agents & Verification)**.
 * **Completed so far:**
   * **Phase 1 complete:** Patched OpenTelemetry Demo under `infra/vendor/opentelemetry-demo/`, 9 fault archetypes in `environment/src/sherlog_env/faults/catalog.py`, synthetic deploy history, 13 runbooks in `data/runbooks/`, 67 scenarios (`56 dev`, `11 held-out`) in `data/scenarios/`, 67 frozen snapshots in `data/snapshots/`, 4 manual incident walkthroughs in `docs/manual_incident_investigations.md`, and `SnapshotTelemetryBackend` replayer (`environment/tests/test_replayer.py` passing 5/5).
   * **Phase 2 complete:** From-scratch ReAct loop (`agent/src/sherlog/loop.py`), crude baseline tools (`crude.py`), `IncidentReport` & trajectory schemas (`models.py`), `TelemetryBackend` protocol (`tools/backend.py`), OpenAI/Groq LLM adapter (`llm/`), `evals/` runner/grader/report, and 9-scenario baseline logged in `RESULTS.md` (`0.0%` Full Diag, `50.8%` zero-signal rate).
   * **Phase 3 complete:** Engineered ACI tools (`engineered.py`: `get_traces`, `service` enum, semantic summaries, actionable hints), prompt framing (`context/prompts.py`), context clearing/compaction (`context/compaction.py`), live `--verbose` tracing, and 3a/3b/3c ablations logged in `RESULTS.md` (`36/36` workspace tests passing).
+  * **Phase 4 complete:** Working memory (`memory/working.py`), semantic memory & Postgres/`pgvector` hybrid RAG (`memory/semantic.py`, `infra/docker-compose.memory.yml` on `127.0.0.1:5544`, `data/memory/service_graph.json`, `index_runbooks.py`), episodic memory (`memory/episodic.py`, `seed_episodic.py` seeding `46` non-eval `dev` incidents with leakage guard), procedural memory (`memory/procedural.py`, `data/memory/procedural_rules.md`), background-noise demotion in `get_traces`, stack-frame filtering in `query_logs`, `detailed` trace cap (`10 -> 5`), nullable `service` schemas, 1-line deterministic compaction digests (`compaction.py`), tighter framed prompt (`prompts.py`), step-budget nudges, and `51/51` workspace tests passing. Phase 3c v2 (`phase3c_v2_dev.jsonl`) and Phase 4a–4c v1/v2 (`phase4abc_dev.jsonl`, `phase4abc_v2.jsonl`) logged in `RESULTS.md` — v2 doubled submissions (`33.3% -> 66.7%`), restored `33.3%` Action Acc, and eliminated `max_tokens`/`413` errors (`0.0%` Service Acc / Step-12 rushing now points cleanly to Phase 5).
 * **Decisions locked:**
   * Project/import name: `sherlog` / `sherlog_env` / `sherlog_evals`.
   * Replay approach: Frozen JSON snapshots via `SnapshotTelemetryBackend`.
   * Task runner: Direct `uv run` / Python CLI commands (`justfile` intentionally omitted).
   * Execution strategy: Pure-agentic components first (Phases 2 loop $\rightarrow$ 3 $\rightarrow$ 4 $\rightarrow$ 5) on frozen snapshots; surrounding infra/dashboards/FastAPI/Phase 6 deferred until after Phase 5.
 * **Open questions:** `[TODO: lock LLM model choices for cheap triage/sub-agents vs. strong planner/synthesizer]`
-* **Last experiment logged in `RESULTS.md`:** Phase 3c Context Compaction (`0.0%` Full Diag, `9/9 max_steps` due to compaction amnesia without Working Memory).
+* **Last experiment logged in `RESULTS.md`:** Phase 4a–4c v2 (`66.7%` Submitted, `33.3%` Action Acc, `11.1%` Category Acc, `0.0%` Full Diag, `54,875.8` mean tokens, `0` `max_tokens`/`413`).
 * **Current blockers:** None.
 
 ---

@@ -1,8 +1,92 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Literal
 
 ContextMode = Literal["none", "clear", "compact"]
+
+
+def _build_tool_digest(tool_name: str, raw_content: str) -> str:
+    """Build a compact 1-line digest preserving key diagnostic facts from a tool output."""
+    text = raw_content.replace("\n", " ").strip()
+    try:
+        data = json.loads(raw_content)
+    except (TypeError, ValueError):
+        return text[:180] + ("..." if len(text) > 180 else "")
+
+    if not isinstance(data, dict):
+        return text[:180] + ("..." if len(text) > 180 else "")
+    if "message" in data:
+        return str(data["message"])[:180]
+
+    if tool_name == "get_deploys" and isinstance(data.get("deploys"), list):
+        deploys = data["deploys"]
+        items = [
+            f"{d.get('deploy_id')} {d.get('service_name')}"
+            + ("*" if d.get("has_config_change") else "")
+            for d in deploys
+            if isinstance(d, dict)
+        ]
+        return f"{len(deploys)} deploys: {', '.join(items)}"
+
+    if tool_name == "get_traces":
+        if isinstance(data.get("trace_patterns"), list):
+            pats = data["trace_patterns"]
+            top = [
+                f"{p.get('call_path', '')[:60]} (x{p.get('count', 1)}"
+                + (", noise" if p.get("known_noise") else "")
+                + ")"
+                for p in pats[:3]
+                if isinstance(p, dict)
+            ]
+            return f"{len(pats)} patterns: {'; '.join(top)}"
+        if isinstance(data.get("traces"), list):
+            trs = data["traces"]
+            top = [
+                str(t.get("call_path", ""))[:60]
+                + (" [noise]" if t.get("known_noise") else "")
+                for t in trs[:3]
+                if isinstance(t, dict)
+            ]
+            return f"{len(trs)} traces: {'; '.join(top)}"
+
+    if tool_name == "query_metrics" and isinstance(data.get("series"), list):
+        series = data["series"]
+        non_flat = [s for s in series if isinstance(s, dict) and s.get("trend") != "flat"]
+        selected = (non_flat if non_flat else [s for s in series if isinstance(s, dict)])[:6]
+        items = [f"{s.get('service')}={s.get('latest')} ({s.get('trend')})" for s in selected]
+        extra = len(series) - len(selected)
+        extra_note = f" (+{extra} more)" if extra > 0 else ""
+        omitted = int(data.get("omitted_zero_series", 0) or 0)
+        omit_note = f", {omitted} flat-0 omitted" if omitted else ""
+        return f"{len(series)} series: {', '.join(items)}{extra_note}{omit_note}"
+
+    if tool_name == "query_logs" and isinstance(data.get("log_clusters"), list):
+        clusters = data["log_clusters"]
+        err_clusters = [
+            c for c in clusters if isinstance(c, dict) and c.get("level") in {"FATAL", "ERROR"}
+        ]
+        selected = (err_clusters if err_clusters else [c for c in clusters if isinstance(c, dict)])[:5]
+        items = [
+            f"[{c.get('level')}] {c.get('service')} x{c.get('count')}: "
+            f"{str(c.get('sample_line', ''))[:60]}"
+            for c in selected
+        ]
+        return f"{data.get('total_lines_matched', 0)} lines: {'; '.join(items)}"
+
+    if tool_name == "get_service_graph" and isinstance(data.get("services"), dict):
+        svcs = ", ".join(sorted(data["services"].keys()))
+        return f"topology loaded ({len(data['services'])} services): {svcs}"
+
+    if tool_name == "search_runbooks" and isinstance(data.get("results"), list):
+        names = [
+            f"{r.get('runbook_name')}#{r.get('section')}"
+            for r in data["results"][:3]
+            if isinstance(r, dict)
+        ]
+        return f"{len(data['results'])} runbook hits: {', '.join(names)}"
+
+    return text[:180] + ("..." if len(text) > 180 else "")
 
 
 def _tool_call_lookup(messages: list[dict[str, Any]]) -> dict[str, tuple[str, str]]:
@@ -44,9 +128,9 @@ def clear_stale_tool_results(
             if len(content) > min_clear_chars and not content.startswith("[Cleared earlier "):
                 tc_id = str(msg.get("tool_call_id", ""))
                 name, preview = lookup.get(tc_id, ("tool", ""))
+                digest = _build_tool_digest(name, content)
                 copied["content"] = (
-                    f"[Cleared earlier {name}({preview}) output ({len(content)} chars) "
-                    "— already processed]"
+                    f"[Cleared earlier {name}({preview}) ({len(content)} chars) | digest: {digest}]"
                 )
         out.append(copied)
     return out
@@ -77,8 +161,8 @@ def _summarize_turns(turns: list[list[dict[str, Any]]]) -> str:
             for tm in tool_msgs:
                 tc_id = str(tm.get("tool_call_id", ""))
                 name, preview = lookup.get(tc_id, ("tool", ""))
-                raw = str(tm.get("content", "")).replace("\n", " ").strip()
-                snippet = raw[:180] + ("..." if len(raw) > 180 else "")
+                raw = str(tm.get("content", "")).strip()
+                snippet = _build_tool_digest(name, raw)
                 lines.append(f"- Turn {turn_idx}: {name}({preview}) -> {snippet}")
         else:
             texts = [str(m.get("content", "")).strip() for m in turn if m.get("content")]
@@ -114,7 +198,7 @@ def prepare_context_messages(
     context_mode: ContextMode = "none",
     last_prompt_tokens: int = 0,
     keep_recent_tools: int = 3,
-    compact_prompt_tokens: int = 3_800,
+    compact_prompt_tokens: int = 5_500,
     keep_recent_turns: int = 2,
 ) -> list[dict[str, Any]]:
     """Return a context-managed view of messages without mutating the caller's list."""

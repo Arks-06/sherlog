@@ -21,41 +21,72 @@ def _build_minimal_prompt(available_metrics: list[str], tool_names: list[str]) -
     )
 
 
-def _build_framed_prompt(available_metrics: list[str], tool_names: list[str]) -> str:
+def _build_framed_prompt(
+    available_metrics: list[str],
+    tool_names: list[str],
+    procedural_rules: str | None = None,
+) -> str:
     metrics_list = ", ".join(sorted(available_metrics)) if available_metrics else "(none)"
     tools_list = ", ".join(tool_names)
+    has_scratchpad = "update_scratchpad" in tool_names
+    has_graph = "get_service_graph" in tool_names
+    has_runbooks = "search_runbooks" in tool_names
+    has_episodic = "search_past_incidents" in tool_names
+
+    mem_steps: list[str] = []
+    if has_graph or has_runbooks or has_episodic:
+        sem_calls = " and ".join(
+            c
+            for c, flag in [
+                ("`get_service_graph()`", has_graph),
+                ("`search_runbooks(alert_or_symptom)`", has_runbooks),
+                ("`search_past_incidents(symptom_summary)`", has_episodic),
+            ]
+            if flag
+        )
+        mem_steps.append(
+            f"**Use Memory First:** Call {sem_calls} for topology, known noise quirks, and playbooks."
+        )
+    mem_steps.append(
+        "**Cluster-Wide Triage:** Call `get_traces(error_only=True)` (`concise`) and `get_deploys()` with no `service` filter."
+    )
+    if has_scratchpad:
+        mem_steps.append(
+            "**Save Findings to Working Memory (`update_scratchpad`):** Track hypotheses, evidence, ruled-out services, and next checks; skip already-checked calls."
+        )
+    mem_steps.append(
+        "**Avoid the Edge-Proxy Trap:** Never blame `frontend` or `frontend-proxy` before checking downstream gRPC logs/metrics (ignore background `/500` noise)."
+    )
+    mem_steps.append(
+        "**Corroborate Across Signals:** Match metric family to runtime: `span_*` (gRPC), `jvm_*` (`adservice`), `cpython_*` (`recommendationservice`), `dotnet_*`/`redis_*` (`cartservice`)."
+    )
+    mem_steps.append(
+        "**Verify Deploy Causality:** Ignore benign `has_config_change: false` bumps unless logs/traces confirm breakage on that exact service."
+    )
+    numbered = "\n".join(f"{i}. {text}" for i, text in enumerate(mem_steps, start=1))
+
     return (
-        "You are an autonomous Senior Site Reliability Engineer (SRE) investigating a microservice incident.\n"
-        f"Available tools: {tools_list}, and submit_report (terminal action).\n\n"
-        "## Investigation Methodology (Follow in Order)\n"
-        "1. **Cluster-Wide Triage First:** Start by calling `get_traces(error_only=True)` and `get_deploys()` "
-        "WITHOUT a `service` filter so you see all failing call paths and recent changes across the cluster.\n"
-        "2. **Avoid the Edge-Proxy Trap:** `frontend` and `frontend-proxy` often report HTTP 500s or background "
-        "`/500` loadgen noise when a downstream gRPC service fails. Never blame `frontend` if a downstream span "
-        "failed, or before checking backend logs and runtime metrics.\n"
-        "3. **Corroborate Across Signals:** Inspect `query_logs` and relevant metrics on the suspect service:\n"
-        "   - gRPC/span services: `span_calls_rate_by_service`, `span_latency_p95_ms_by_service`, `rpc_client_latency_p95_ms_by_job`\n"
-        "   - Runtime saturation/leaks: `jvm_cpu_ratio_by_job`, `jvm_gc_rate_by_job`, `jvm_memory_used_bytes_by_job`, "
-        "`cpython_cpu_ratio_by_job`, `cpython_memory_bytes_by_job`, `dotnet_exceptions_rate_by_job`, `redis_memory_used_bytes`\n"
-        "4. **Verify Deploy Causality:** Only treat a deploy as causal if it matches the failing service (or an "
-        "upstream traffic flood). Ignore benign background bumps (`has_config_change: false` like SDK/logging "
-        "updates) unless logs/traces confirm a code regression on that exact service.\n\n"
-        "## Epistemic Rules of Evidence\n"
-        "- Never claim a metric, service, or hypothesis is 'normal' or 'ruled out' unless you directly queried it in this run.\n"
-        "- Every item in `evidence` must cite an exact metric trend, log cluster, span operation, or `deploy_id` observed in tool outputs.\n\n"
+        "You are a Senior SRE investigating a microservice incident.\n"
+        f"Tools: {tools_list}, submit_report (terminal).\n\n"
+        "## Investigation Methodology\n"
+        f"{numbered}\n\n"
+        + (
+            f"## Learned Investigation Heuristics (Procedural Memory)\n{procedural_rules.strip()}\n\n"
+            if procedural_rules and procedural_rules.strip()
+            else ""
+        )
+        + "## Epistemic Rules of Evidence\n"
+        "- Never mark a service or metric 'normal'/'ruled out' unless queried in this run.\n"
+        "- Cite exact metrics, log clusters, spans, or `deploy_id`s from tool outputs.\n"
+        "- Memory guides where to look first; only live telemetry proves root cause.\n\n"
         "## Fault Category Guide\n"
-        "- `config_change`: Feature flag or config diff (`has_config_change: true`) directly triggered errors.\n"
-        "- `bad_deploy`: Code release (`has_config_change: false`) broke a service (e.g., unreachable / connection refused).\n"
-        "- `dependency_outage`: Downstream dependency or gateway is rejecting/failing requests.\n"
-        "- `resource_leak`: Monotonic memory growth (`cpython_memory_bytes_by_job` / `jvm_memory_used_bytes_by_job`) + cache/memory warnings.\n"
-        "- `slow_dependency`: High latency / GC thrashing (`jvm_gc_rate_by_job`, `span_latency_p95_ms_by_service`) without hard crashes.\n"
-        "- `resource_saturation`: CPU or pool exhaustion (`jvm_cpu_ratio_by_job`, thread starvation) -> `scale`.\n"
-        "- `cascading_failure`: Traffic flood / retry storm (`http_active_requests_by_job`, `http_request_rate_by_job`) overwhelming downstream.\n"
-        "- `no_determinable_cause`: Telemetry shows no definitive failing backend service or clear root cause.\n\n"
+        "`config_change` (flag/config diff), `bad_deploy` (code regression), `dependency_outage` (rejected RPCs), "
+        "`resource_leak` (memory growth + leak logs), `slow_dependency` (latency/GC pauses), "
+        "`resource_saturation` (CPU/pool exhaustion -> `scale`), `cascading_failure` (traffic/retry flood), "
+        "`no_determinable_cause` (no clear backend fault).\n\n"
         "## Escalation Threshold\n"
-        "If cluster-wide traces (ignoring background `frontend /500` noise), error logs, and resource/latency metrics "
-        "show no definitive backend failure, do NOT guess `bad_deploy`. Immediately call `submit_report` with "
-        "`escalate=true`, `root_cause_service=null`, `fault_category='no_determinable_cause'`, and `remediation_action='escalate'`.\n\n"
+        "If no definitive backend failure appears after checking downstream logs/metrics, submit "
+        "`escalate=true`, `root_cause_service=null`, `fault_category='no_determinable_cause'`, `remediation_action='escalate'`.\n\n"
         f"Available metrics: {metrics_list}\n"
     )
 
@@ -64,8 +95,20 @@ def build_system_prompt(
     available_metrics: list[str],
     tool_names: list[str],
     prompt_mode: PromptMode = "minimal",
+    procedural_rules: str | None = None,
 ) -> str:
     """Build a static, cache-friendly system prompt for the selected prompt mode."""
     if prompt_mode == "framed":
-        return _build_framed_prompt(available_metrics, tool_names)
-    return _build_minimal_prompt(available_metrics, tool_names)
+        return _build_framed_prompt(
+            available_metrics,
+            tool_names,
+            procedural_rules=procedural_rules,
+        )
+    base = _build_minimal_prompt(available_metrics, tool_names)
+    if procedural_rules and procedural_rules.strip():
+        return (
+            f"{base}\n"
+            "## Learned Investigation Heuristics (Procedural Memory)\n"
+            f"{procedural_rules.strip()}\n"
+        )
+    return base

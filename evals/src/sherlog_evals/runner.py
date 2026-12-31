@@ -8,6 +8,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 from sherlog.llm.models import ModelConfig, ProviderEndpoint
 from sherlog.loop import run_react_loop
+from sherlog.memory.episodic import PgVectorEpisodicStore
+from sherlog.memory.procedural import DEFAULT_PROCEDURAL_RULES_PATH, load_procedural_rules
+from sherlog.memory.semantic import DEFAULT_DB_URL, PgVectorRunbookStore, ServiceGraphMemory
 from sherlog_env.recorder.replayer import SnapshotTelemetryBackend
 from sherlog_env.scenarios.schema import FaultScenario
 
@@ -171,6 +174,61 @@ def main() -> None:
         default="none",
         help="Context management mode: none (3a/3b), clear, or compact (3c).",
     )
+    parser.add_argument(
+        "--compact-threshold",
+        type=int,
+        default=7_500,
+        help="Per-turn prompt token threshold before compacting middle turns (default 7500).",
+    )
+    parser.add_argument(
+        "--working-memory",
+        action="store_true",
+        help="Enable Phase 4a pinned Working Memory scratchpad (update_scratchpad tool).",
+    )
+    parser.add_argument(
+        "--semantic-rag",
+        action="store_true",
+        help="Enable Phase 4b Semantic Memory (service graph + pgvector runbook search).",
+    )
+    parser.add_argument(
+        "--passive-rag",
+        action="store_true",
+        help="With --semantic-rag, inject top-3 runbook chunks upfront instead of search_runbooks tool.",
+    )
+    parser.add_argument(
+        "--db-url",
+        type=str,
+        default=DEFAULT_DB_URL,
+        help="Postgres + pgvector connection URL for Phase 4b semantic search.",
+    )
+    parser.add_argument(
+        "--service-graph",
+        type=Path,
+        default=REPO_ROOT / "data" / "memory" / "service_graph.json",
+        help="Path to service_graph.json for Phase 4b topology lookups.",
+    )
+    parser.add_argument(
+        "--episodic-memory",
+        action="store_true",
+        help="Enable Phase 4c Episodic Memory (search_past_incidents over pgvector).",
+    )
+    parser.add_argument(
+        "--episodic-min-score",
+        type=float,
+        default=0.55,
+        help="Minimum cosine similarity cutoff for episodic memory retrieval (default 0.55).",
+    )
+    parser.add_argument(
+        "--procedural-memory",
+        action="store_true",
+        help="Enable Phase 4d Procedural Memory (inject distilled rules from procedural_rules.md).",
+    )
+    parser.add_argument(
+        "--procedural-rules",
+        type=Path,
+        default=DEFAULT_PROCEDURAL_RULES_PATH,
+        help="Path to procedural_rules.md for Phase 4d.",
+    )
     parser.add_argument("--max-steps", type=int, default=12)
     parser.add_argument("--max-tokens", type=int, default=60_000)
     parser.add_argument("--primary-model", type=str, default="openai/gpt-oss-120b")
@@ -220,6 +278,16 @@ def main() -> None:
         base_url=args.base_url,
         api_key_env=args.api_key_env,
     )
+    runbook_retriever = PgVectorRunbookStore(db_url=args.db_url) if args.semantic_rag else None
+    service_graph = (
+        ServiceGraphMemory.from_json(args.service_graph) if args.semantic_rag else None
+    )
+    episodic_retriever = (
+        PgVectorEpisodicStore(db_url=args.db_url) if args.episodic_memory else None
+    )
+    procedural_rules = (
+        load_procedural_rules(args.procedural_rules) if args.procedural_memory else None
+    )
 
     for idx, (scenario, snap_path) in enumerate(pending, start=1):
         print(
@@ -234,6 +302,15 @@ def main() -> None:
             tool_mode=args.tools,
             prompt_mode=args.prompt,
             context_mode=args.context,
+            compact_prompt_tokens=args.compact_threshold,
+            enable_working_memory=args.working_memory,
+            runbook_retriever=runbook_retriever,
+            service_graph=service_graph,
+            episodic_retriever=episodic_retriever,
+            episodic_min_score=args.episodic_min_score,
+            exclude_scenario_id=scenario.scenario_id,
+            procedural_rules=procedural_rules,
+            passive_rag=args.passive_rag,
             max_steps=args.max_steps,
             max_tokens=args.max_tokens,
             verbose=args.verbose,

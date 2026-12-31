@@ -1,0 +1,30 @@
+# Dedicated lightweight Postgres + pgvector stack for Sherlog Phase 4 Memory & RAG.
+# Does NOT require starting the heavy 12-container OpenTelemetry Demo.
+#
+# Start:  docker compose -f infra/docker-compose.memory.yml up -d
+# Status: docker compose -f infra/docker-compose.memory.yml ps
+# Stop:   docker compose -f infra/docker-compose.memory.yml down
+# Wipe:   docker compose -f infra/docker-compose.memory.yml down -v
+
+services:
+  pgvector:
+    image: pgvector/pgvector:pg16
+    container_name: sherlog-pgvector
+    restart: unless-stopped
+    ports:
+      - "${SHERLOG_PG_PORT:-5544}:5432"
+    environment:
+      POSTGRES_DB: ${SHERLOG_PG_DB:-sherlog}
+      POSTGRES_USER: ${SHERLOG_PG_USER:-sherlog}
+      POSTGRES_PASSWORD: ${SHERLOG_PG_PASSWORD:-sherlog}
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SHERLOG_PG_USER:-sherlog} -d ${SHERLOG_PG_DB:-sherlog}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgvector_data:

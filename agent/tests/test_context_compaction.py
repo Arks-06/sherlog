@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from sherlog.context.compaction import (
+    _build_tool_digest,
     clear_stale_tool_results,
     compact_messages,
     prepare_context_messages,
@@ -77,6 +78,14 @@ def test_prepare_context_messages_respects_threshold() -> None:
     )
     assert len(below) == len(msgs)
     assert len(above) < len(msgs)
+
+
+def test_build_tool_digest_preserves_key_facts() -> None:
+    deploys_raw = '{"deploys": [{"deploy_id": "dep_1", "service_name": "recommendationservice", "has_config_change": true}]}'
+    assert "dep_1 recommendationservice*" in _build_tool_digest("get_deploys", deploys_raw)
+
+    logs_raw = '{"total_lines_matched": 12, "log_clusters": [{"level": "ERROR", "service": "frontend", "count": 5, "sample_line": "boom"}]}'
+    assert "[ERROR] frontend x5: boom" in _build_tool_digest("query_logs", logs_raw)
 
 
 class _DummyBackend:
