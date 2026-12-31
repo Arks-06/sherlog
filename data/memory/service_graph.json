@@ -1,0 +1,159 @@
+{
+  "services": {
+    "frontend-proxy": {
+      "protocol": "HTTP",
+      "runtime": "Envoy",
+      "callers": ["loadgenerator"],
+      "callees": ["frontend"],
+      "key_metrics": ["http_request_rate_by_job", "http_latency_p95_by_job"],
+      "quirks": [
+        "Reverse proxy only; downstream failures in frontend or backend services bubble up here."
+      ]
+    },
+    "frontend": {
+      "protocol": "HTTP (Next.js)",
+      "runtime": "Node.js",
+      "callers": ["frontend-proxy", "loadgenerator"],
+      "callees": [
+        "productcatalogservice",
+        "cartservice",
+        "checkoutservice",
+        "currencyservice",
+        "adservice",
+        "recommendationservice"
+      ],
+      "key_metrics": [
+        "http_error_500_rate_by_job",
+        "http_request_rate_by_job",
+        "http_active_requests_by_job",
+        "http_latency_p95_by_job",
+        "nodejs_eventloop_p99_by_job",
+        "v8js_heap_used_bytes_by_job"
+      ],
+      "quirks": [
+        "Background loadgen hits GET/POST /500 and logs 'Could not parse target name \"\"' even during unrelated backend incidents.",
+        "Always check downstream gRPC services (productcatalogservice, adservice, paymentservice, recommendationservice, cartservice) before blaming frontend.",
+        "Cascading traffic floods DO originate at frontend (loadgeneratorFloodHomepage / aggressive retry policy)."
+      ]
+    },
+    "productcatalogservice": {
+      "protocol": "gRPC",
+      "runtime": "Go",
+      "callers": ["frontend", "checkoutservice", "recommendationservice"],
+      "callees": [],
+      "key_metrics": [
+        "span_calls_rate_by_service",
+        "span_latency_p95_ms_by_service",
+        "go_heap_inuse_bytes_by_job",
+        "go_goroutines_by_job"
+      ],
+      "quirks": [
+        "gRPC service: HTTP 500 metrics are empty; check span_calls_rate_by_service, logs, and deploys.",
+        "productCatalogFailure flag causes ListProducts/GetProduct failures that surface as frontend HTTP 500s."
+      ]
+    },
+    "adservice": {
+      "protocol": "gRPC",
+      "runtime": "Java (JVM)",
+      "callers": ["frontend"],
+      "callees": [],
+      "key_metrics": [
+        "jvm_cpu_ratio_by_job",
+        "jvm_memory_used_bytes_by_job",
+        "jvm_gc_rate_by_job",
+        "span_calls_rate_by_service",
+        "span_latency_p95_ms_by_service"
+      ],
+      "quirks": [
+        "Background trace noise: adservice:flagd.evaluation.v1.Service/EventStream (grpc status 14) appears after flagd restarts and is NOT by itself a root cause.",
+        "adServiceManualGc causes stop-the-world GC pauses; adServiceHighCpu + 0.25 vCPU throttle causes CPU saturation."
+      ]
+    },
+    "recommendationservice": {
+      "protocol": "gRPC",
+      "runtime": "Python (CPython)",
+      "callers": ["frontend"],
+      "callees": ["productcatalogservice"],
+      "key_metrics": [
+        "cpython_memory_bytes_by_job",
+        "cpython_cpu_ratio_by_job",
+        "span_calls_rate_by_service",
+        "span_latency_p95_ms_by_service"
+      ],
+      "quirks": [
+        "Not always present in Jaeger error traces; always check cpython_memory_bytes_by_job and recommendationservice logs for memory leaks.",
+        "recommendationServiceCacheFailure causes unbounded cache growth."
+      ]
+    },
+    "cartservice": {
+      "protocol": "gRPC",
+      "runtime": ".NET",
+      "callers": ["frontend", "checkoutservice"],
+      "callees": [],
+      "key_metrics": [
+        "dotnet_heap_bytes_by_job",
+        "dotnet_exceptions_rate_by_job",
+        "redis_memory_used_bytes",
+        "span_calls_rate_by_service"
+      ],
+      "quirks": [
+        "Uses Redis/Valkey for cart storage; retry storms exhaust the Redis connection pool and trigger .NET InvalidOperationException."
+      ]
+    },
+    "checkoutservice": {
+      "protocol": "gRPC",
+      "runtime": "Go",
+      "callers": ["frontend"],
+      "callees": ["cartservice", "currencyservice", "paymentservice", "shippingservice", "productcatalogservice"],
+      "key_metrics": [
+        "span_calls_rate_by_service",
+        "span_latency_p95_ms_by_service",
+        "go_heap_inuse_bytes_by_job",
+        "go_goroutines_by_job"
+      ],
+      "quirks": [
+        "Orchestrates checkout; 'connection refused' to paymentservice:50051 in checkoutservice logs indicates a paymentservice outage/bad deploy."
+      ]
+    },
+    "paymentservice": {
+      "protocol": "gRPC",
+      "runtime": "Node.js",
+      "callers": ["checkoutservice"],
+      "callees": [],
+      "key_metrics": [
+        "span_calls_rate_by_service",
+        "span_latency_p95_ms_by_service",
+        "nodejs_eventloop_p99_by_job",
+        "v8js_heap_used_bytes_by_job"
+      ],
+      "quirks": [
+        "Background trace noise: dns.lookup 'getaddrinfo ENOTFOUND metadata.google.internal' is normal outside GCP and NOT a root cause.",
+        "paymentServiceFailure rejects Charge RPCs (dependency outage); paymentServiceUnreachable breaks the gRPC listener (bad deploy)."
+      ]
+    },
+    "currencyservice": {
+      "protocol": "gRPC",
+      "runtime": "C++",
+      "callers": ["frontend", "checkoutservice"],
+      "callees": [],
+      "key_metrics": ["span_calls_rate_by_service", "span_latency_p95_ms_by_service"],
+      "quirks": ["Frequently used as a red-herring deploy target in noisy scenarios; confirm with live errors before blaming."]
+    },
+    "shippingservice": {
+      "protocol": "gRPC",
+      "runtime": "Rust",
+      "callers": ["checkoutservice"],
+      "callees": ["quoteservice"],
+      "key_metrics": ["span_calls_rate_by_service", "span_latency_p95_ms_by_service"],
+      "quirks": ["Leaf shipping quote orchestrator; rarely the primary fault target."]
+    },
+    "quoteservice": {
+      "protocol": "HTTP",
+      "runtime": "PHP",
+      "callers": ["shippingservice"],
+      "callees": [],
+      "key_metrics": ["http_request_rate_by_job", "span_latency_p95_ms_by_service"],
+      "quirks": ["Lightweight quote calculator called by shippingservice."]
+    }
+  }
+}

@@ -66,9 +66,9 @@ def get_engineered_tool_schemas(
         metric_prop["enum"] = sorted(available_metrics)
 
     service_prop: dict[str, Any] = {
-        "type": "string",
-        "enum": list(VALID_SERVICES),
-        "description": "Exact microservice name filter.",
+        "type": ["string", "null"],
+        "enum": [*VALID_SERVICES, None],
+        "description": "Exact microservice name filter; omit or pass null for all services.",
     }
     detail_prop: dict[str, Any] = {
         "type": "string",
@@ -301,6 +301,20 @@ def _span_error_details(span: dict[str, Any]) -> tuple[bool, str | None]:
     return is_err, msg
 
 
+def _is_known_noise_trace(error_spans: list[dict[str, Any]]) -> bool:
+    """Return True if every error span matches known OTel Demo background noise."""
+    if not error_spans:
+        return False
+    for sp in error_spans:
+        op = str(sp.get("operation", ""))
+        detail = str(sp.get("detail", ""))
+        is_flagd_stream = "flagd.evaluation.v1.Service/EventStream" in op and "14" in detail
+        is_gcp_metadata = "metadata.google.internal" in detail
+        if not (is_flagd_stream or is_gcp_metadata):
+            return False
+    return True
+
+
 def _summarize_traces(
     traces: list[dict[str, Any]],
     detail_level: Literal["concise", "detailed"],
@@ -341,15 +355,17 @@ def _summarize_traces(
                 error_spans.append(err_entry)
 
         call_path = " -> ".join(path_parts[:8])
+        known_noise = _is_known_noise_trace(error_spans)
         if detail_level == "detailed":
-            raw_summaries.append(
-                {
-                    "trace_id": trace.get("traceID"),
-                    "max_duration_ms": max_dur_ms,
-                    "call_path": call_path,
-                    "error_spans": error_spans,
-                }
-            )
+            raw_entry: dict[str, Any] = {
+                "trace_id": trace.get("traceID"),
+                "max_duration_ms": max_dur_ms,
+                "call_path": call_path,
+                "error_spans": error_spans,
+            }
+            if known_noise:
+                raw_entry["known_noise"] = True
+            raw_summaries.append(raw_entry)
         else:
             bucket = grouped.setdefault(
                 call_path,
@@ -358,28 +374,42 @@ def _summarize_traces(
                     "count": 0,
                     "max_duration_ms": 0.0,
                     "error_spans": error_spans,
+                    "known_noise": known_noise,
                 },
             )
             bucket["count"] += 1
             bucket["max_duration_ms"] = max(bucket["max_duration_ms"], max_dur_ms)
 
     if detail_level == "detailed":
-        return {"traces": raw_summaries[:10]}
+        raw_summaries.sort(
+            key=lambda x: (
+                bool(x.get("known_noise", False)),
+                -len(x["error_spans"]),
+                -x["max_duration_ms"],
+            )
+        )
+        return {"traces": raw_summaries[:5]}
 
     patterns = sorted(
         grouped.values(),
-        key=lambda x: (-len(x["error_spans"]), -x["count"], -x["max_duration_ms"]),
+        key=lambda x: (
+            bool(x.get("known_noise", False)),
+            -len(x["error_spans"]),
+            -x["count"],
+            -x["max_duration_ms"],
+        ),
     )
     compact_patterns = []
     for p in patterns[:5]:
-        compact_patterns.append(
-            {
-                "call_path": p["call_path"],
-                "count": p["count"],
-                "max_duration_ms": p["max_duration_ms"],
-                "leaf_error_spans": p["error_spans"][-2:],
-            }
-        )
+        compact_entry: dict[str, Any] = {
+            "call_path": p["call_path"],
+            "count": p["count"],
+            "max_duration_ms": p["max_duration_ms"],
+            "leaf_error_spans": p["error_spans"][-2:],
+        }
+        if p.get("known_noise"):
+            compact_entry["known_noise"] = True
+        compact_patterns.append(compact_entry)
     return {"trace_patterns": compact_patterns}
 
 
@@ -401,6 +431,14 @@ def _log_template(line: str) -> str:
     return _NUM_RE.sub("<N>", no_hex)
 
 
+def _is_stack_frame_line(line: str) -> bool:
+    """Detect noisy JS/Next.js stack-trace continuation frames that crowd out real errors."""
+    stripped = line.strip()
+    return stripped.startswith("at ") and (
+        ".next/server/chunks/" in stripped or "turbopack" in stripped or "(" in stripped
+    )
+
+
 def _summarize_logs(
     entries: list[dict[str, Any]],
     detail_level: Literal["concise", "detailed"],
@@ -408,10 +446,18 @@ def _summarize_logs(
     if detail_level == "detailed":
         return {"logs": entries[:50]}
 
+    filtered = [
+        e
+        for e in entries
+        if not _is_stack_frame_line(str(e.get("message") or e.get("line") or ""))
+    ]
+    source_entries = filtered if filtered else entries
+    dropped_frames = len(entries) - len(source_entries)
+
     severity_rank = {"FATAL": 0, "ERROR": 1, "WARN": 2, "INFO": 3}
     clusters: dict[tuple[str, str, str], dict[str, Any]] = {}
 
-    for entry in entries:
+    for entry in source_entries:
         svc = str(entry.get("service", "unknown"))
         line = str(entry.get("message") or entry.get("line") or "")
         ts = entry.get("timestamp")
@@ -436,7 +482,13 @@ def _summarize_logs(
         clusters.values(),
         key=lambda c: (severity_rank.get(c["level"], 9), -c["count"]),
     )
-    return {"log_clusters": ordered[:20], "total_lines_matched": len(entries)}
+    payload: dict[str, Any] = {
+        "log_clusters": ordered[:20],
+        "total_lines_matched": len(entries),
+    }
+    if dropped_frames:
+        payload["dropped_stack_frames"] = dropped_frames
+    return payload
 
 
 class EngineeredToolExecutor:

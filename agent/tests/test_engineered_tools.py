@@ -134,7 +134,10 @@ def test_engineered_schemas_include_traces_and_service_enum() -> None:
         "submit_report",
     }
     for tool in ("get_traces", "query_metrics", "query_logs", "get_deploys"):
-        assert by_name[tool]["parameters"]["properties"]["service"]["enum"] == list(VALID_SERVICES)
+        assert by_name[tool]["parameters"]["properties"]["service"]["enum"] == [
+            *VALID_SERVICES,
+            None,
+        ]
 
 
 def test_query_metrics_summarizes_and_gives_grpc_hint() -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from typing import Any, Literal
 
@@ -8,6 +9,13 @@ from sherlog.context.compaction import ContextMode, prepare_context_messages
 from sherlog.context.prompts import PromptMode, build_system_prompt
 from sherlog.llm.adapter import chat as default_chat
 from sherlog.llm.models import LLMResponse, ModelConfig, ToolCall
+from sherlog.memory.episodic import EpisodicRetriever
+from sherlog.memory.semantic import (
+    RunbookRetriever,
+    ServiceGraphMemory,
+    get_semantic_tool_schemas,
+)
+from sherlog.memory.working import WorkingMemory
 from sherlog.models import (
     AgentRunResult,
     IncidentReport,
@@ -84,8 +92,16 @@ def run_react_loop(
     tool_mode: Literal["crude", "engineered"] = "crude",
     prompt_mode: PromptMode = "minimal",
     context_mode: ContextMode = "none",
+    enable_working_memory: bool = False,
+    runbook_retriever: RunbookRetriever | None = None,
+    service_graph: ServiceGraphMemory | None = None,
+    episodic_retriever: EpisodicRetriever | None = None,
+    episodic_min_score: float = 0.55,
+    exclude_scenario_id: str | None = None,
+    procedural_rules: str | None = None,
+    passive_rag: bool = False,
     keep_recent_tools: int = 3,
-    compact_prompt_tokens: int = 3_800,
+    compact_prompt_tokens: int = 7_500,
     max_steps: int = 12,
     max_tokens: int = 40_000,
     max_no_tool_turns: int = 2,
@@ -96,27 +112,73 @@ def run_react_loop(
     """Execute the from-scratch ReAct loop against any TelemetryBackend."""
     available_metrics = backend.list_metrics()
     if tool_mode == "engineered":
-        tools = get_engineered_tool_schemas(available_metrics)
+        tools = list(get_engineered_tool_schemas(available_metrics))
         executor: CrudeToolExecutor | EngineeredToolExecutor = EngineeredToolExecutor(
             backend, max_output_chars=max_output_chars
         )
     else:
-        tools = get_tool_schemas(available_metrics)
+        tools = list(get_tool_schemas(available_metrics))
         executor = CrudeToolExecutor(backend, max_output_chars=max_output_chars)
+
+    working_memory = WorkingMemory() if enable_working_memory else None
+    if runbook_retriever is not None or service_graph is not None:
+        sem_schemas = {s["function"]["name"]: s for s in get_semantic_tool_schemas()}
+        if runbook_retriever is not None and not passive_rag:
+            tools.append(sem_schemas["search_runbooks"])
+        if service_graph is not None:
+            tools.append(sem_schemas["get_service_graph"])
+
+    alerts = backend.get_alerts()
+    user_content = (
+        "An incident alert has fired. Investigate and call submit_report when ready.\n\n"
+        f"Alerts:\n{json.dumps(alerts, indent=2)}"
+    )
+    alert_query = " ".join(
+        f"{a.get('labels', {}).get('alertname', '')} {a.get('annotations', {}).get('summary', '')}"
+        for a in alerts
+    ).strip()
+    if passive_rag and runbook_retriever is not None and alert_query:
+        hits = runbook_retriever.search(alert_query, top_k=3)
+        if hits:
+            user_content += (
+                "\n\n## Retrieved Runbooks (Passive RAG)\n"
+                f"{json.dumps(hits, indent=2)}"
+            )
+    if episodic_retriever is not None:
+        ep_query = alert_query or "incident alert"
+        ep_hits = episodic_retriever.search(
+            ep_query,
+            top_k=2,
+            min_score=episodic_min_score,
+            exclude_scenario_id=exclude_scenario_id,
+        )
+        if ep_hits:
+            user_content += (
+                "\n\n## Similar Past Incidents (Hypotheses Only — Confirm With Live Telemetry)\n"
+                f"{json.dumps(ep_hits, indent=2)}"
+            )
+            if verbose:
+                ids = ", ".join(h["scenario_id"] for h in ep_hits)
+                print(
+                    f"[Memory] Auto-retrieved {len(ep_hits)} episodic match(es): {ids}",
+                    flush=True,
+                )
 
     tool_defaults = _extract_tool_defaults(tools)
     tool_names = [t["function"]["name"] for t in tools if t["function"]["name"] != "submit_report"]
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
-            "content": build_system_prompt(available_metrics, tool_names, prompt_mode=prompt_mode),
+            "content": build_system_prompt(
+                available_metrics,
+                tool_names,
+                prompt_mode=prompt_mode,
+                procedural_rules=procedural_rules,
+            ),
         },
         {
             "role": "user",
-            "content": (
-                "An incident alert has fired. Investigate and call submit_report when ready.\n\n"
-                f"Alerts:\n{json.dumps(backend.get_alerts(), indent=2)}"
-            ),
+            "content": user_content,
         },
     ]
 
@@ -144,6 +206,34 @@ def run_react_loop(
             keep_recent_tools=keep_recent_tools,
             compact_prompt_tokens=compact_prompt_tokens,
         )
+        if working_memory is not None and not working_memory.is_empty():
+            pinned = {"role": "user", "content": working_memory.to_compact_block()}
+            context_view = [context_view[0], context_view[1], pinned, *context_view[2:]]
+        remaining_steps = max_steps - step_idx + 1
+        if remaining_steps == 1:
+            context_view = [
+                *context_view,
+                {
+                    "role": "user",
+                    "content": (
+                        "[Harness note: This is your FINAL step (1 remaining). "
+                        "Call submit_report NOW with your best evidence-backed diagnosis, "
+                        "or set root_cause_category='no_determinable_cause' and escalate=true "
+                        "if evidence is insufficient.]"
+                    ),
+                },
+            ]
+        elif remaining_steps == 2:
+            context_view = [
+                *context_view,
+                {
+                    "role": "user",
+                    "content": (
+                        "[Harness note: Only 2 steps remaining. Finish any single confirming "
+                        "check now so you can call submit_report on your next step.]"
+                    ),
+                },
+            ]
         try:
             resp = chat_fn(context_view, tools, model_config)
         except RuntimeError as exc:
@@ -248,17 +338,121 @@ def run_react_loop(
                             "Please fix the JSON and retry.",
                         )
                     else:
-                        dedupe_key = _normalized_call_key(tc.name, tc.arguments, tool_defaults)
-                        if tc.name != "submit_report" and dedupe_key in seen_calls:
-                            result = _error_result(
-                                tc.name,
-                                f"Error: Duplicate call to '{tc.name}' with identical arguments "
-                                "already executed. Use the previous observation or adjust your query.",
-                            )
+                        if tc.name == "update_scratchpad" and working_memory is not None:
+                            t0 = time.perf_counter()
+                            try:
+                                ack = working_memory.update(
+                                    hypotheses=tc.arguments.get("hypotheses"),
+                                    add_evidence=tc.arguments.get("add_evidence"),
+                                    rule_out_services=tc.arguments.get("rule_out_services"),
+                                    next_checks=tc.arguments.get("next_checks"),
+                                )
+                                raw_ack = json.dumps(ack)
+                                result = ToolExecutionResult(
+                                    tool_name=tc.name,
+                                    output=raw_ack,
+                                    raw_char_count=len(raw_ack),
+                                    returned_char_count=len(raw_ack),
+                                    truncated=False,
+                                    tool_latency_ms=(time.perf_counter() - t0) * 1000.0,
+                                )
+                            except (TypeError, ValueError) as exc:
+                                result = _error_result(
+                                    tc.name,
+                                    f"Validation error in update_scratchpad: {exc}",
+                                )
+                        elif tc.name == "search_runbooks" and runbook_retriever is not None:
+                            t0 = time.perf_counter()
+                            try:
+                                q = str(tc.arguments["query"])
+                                top_k = max(1, min(3, int(tc.arguments.get("top_k", 3))))
+                                hits = runbook_retriever.search(q, top_k=top_k)
+                                payload: Any = (
+                                    {"results": hits}
+                                    if hits
+                                    else {
+                                        "message": (
+                                            f"No runbook sections matched '{q}' above score threshold. "
+                                            "Try broader alert/service keywords."
+                                        )
+                                    }
+                                )
+                                raw_hits = json.dumps(payload, default=str)
+                                truncated = len(raw_hits) > max_output_chars
+                                out_hits = raw_hits[:max_output_chars] if truncated else raw_hits
+                                result = ToolExecutionResult(
+                                    tool_name=tc.name,
+                                    output=out_hits,
+                                    raw_char_count=len(raw_hits),
+                                    returned_char_count=len(out_hits),
+                                    truncated=truncated,
+                                    tool_latency_ms=(time.perf_counter() - t0) * 1000.0,
+                                )
+                            except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+                                result = _error_result(tc.name, f"search_runbooks error: {exc}")
+                        elif tc.name == "get_service_graph" and service_graph is not None:
+                            t0 = time.perf_counter()
+                            try:
+                                svc_arg = tc.arguments.get("service")
+                                raw_g = json.dumps(service_graph.get(svc_arg))
+                                result = ToolExecutionResult(
+                                    tool_name=tc.name,
+                                    output=raw_g,
+                                    raw_char_count=len(raw_g),
+                                    returned_char_count=len(raw_g),
+                                    truncated=False,
+                                    tool_latency_ms=(time.perf_counter() - t0) * 1000.0,
+                                )
+                            except ValueError as exc:
+                                result = _error_result(tc.name, f"get_service_graph error: {exc}")
+                        elif tc.name == "search_past_incidents" and episodic_retriever is not None:
+                            t0 = time.perf_counter()
+                            try:
+                                q = str(tc.arguments["query"])
+                                top_k = max(1, min(2, int(tc.arguments.get("top_k", 2))))
+                                hits = episodic_retriever.search(
+                                    q,
+                                    top_k=top_k,
+                                    min_score=episodic_min_score,
+                                    exclude_scenario_id=exclude_scenario_id,
+                                )
+                                payload = (
+                                    {"similar_incidents": hits}
+                                    if hits
+                                    else {
+                                        "message": (
+                                            f"No past incidents matched '{q}' above similarity "
+                                            f"threshold {episodic_min_score:.2f}."
+                                        )
+                                    }
+                                )
+                                raw_hits = json.dumps(payload, default=str)
+                                truncated = len(raw_hits) > max_output_chars
+                                out_hits = raw_hits[:max_output_chars] if truncated else raw_hits
+                                result = ToolExecutionResult(
+                                    tool_name=tc.name,
+                                    output=out_hits,
+                                    raw_char_count=len(raw_hits),
+                                    returned_char_count=len(out_hits),
+                                    truncated=truncated,
+                                    tool_latency_ms=(time.perf_counter() - t0) * 1000.0,
+                                )
+                            except (KeyError, TypeError, ValueError, RuntimeError) as exc:
+                                result = _error_result(
+                                    tc.name, f"search_past_incidents error: {exc}"
+                                )
                         else:
-                            if tc.name != "submit_report":
-                                seen_calls.add(dedupe_key)
-                            result = executor.execute(tc.name, tc.arguments)
+                            dedupe_key = _normalized_call_key(tc.name, tc.arguments, tool_defaults)
+                            if tc.name != "submit_report" and dedupe_key in seen_calls:
+                                result = _error_result(
+                                    tc.name,
+                                    f"Error: Duplicate call to '{tc.name}' with identical arguments "
+                                    "already executed. Use the previous observation or adjust your query.",
+                                )
+                            else:
+                                if tc.name != "submit_report":
+                                    seen_calls.add(dedupe_key)
+                                result = executor.execute(tc.name, tc.arguments)
 
                     step_results.append(result)
                     step_tool_latency_ms += result.tool_latency_ms
@@ -276,6 +470,17 @@ def run_react_loop(
 
                     if result.submitted_report is not None:
                         report = result.submitted_report
+
+                    if (
+                        working_memory is not None
+                        and not result.is_error
+                        and tc.name not in {"submit_report", "update_scratchpad"}
+                    ):
+                        working_memory.record_checked_call(
+                            tc.name,
+                            tc.arguments,
+                            outcome_hint=f"{result.returned_char_count} chars",
+                        )
 
                     if verbose:
                         preview = result.output.replace("\n", " ")[:400]

@@ -43,11 +43,18 @@ def test_minimal_and_framed_prompts_are_distinct_and_static() -> None:
 
     assert framed_a == framed_b
     assert minimal != framed_a
-    assert "Cluster-Wide Triage First" in framed_a
+    assert "Cluster-Wide Triage" in framed_a
     assert "Epistemic Rules of Evidence" in framed_a
     assert "Fault Category Guide" in framed_a
     assert "Escalation Threshold" in framed_a
     assert "no_determinable_cause" in framed_a
+    assert "Save Findings to Working Memory" not in framed_a
+
+    with_memory = build_system_prompt(
+        metrics, [*tools, "update_scratchpad", "search_runbooks", "get_service_graph"], prompt_mode="framed"
+    )
+    assert "1. **Use Memory First:**" in with_memory
+    assert "Save Findings to Working Memory (`update_scratchpad`)" in with_memory
 
 
 def test_react_loop_passes_framed_system_prompt() -> None:
